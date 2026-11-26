@@ -19,16 +19,29 @@ const dossier = [
     example: `print(8 + 5)\nprint(8 - 5)\nprint(8 * 5)`,
   },
   {
-    title: "➗ Tres formas de dividir",
-    body: `<p>Imagina que tienes <b>17 galletas</b> y las repartes entre <b>5 amigos</b>.</p>
+    title: "➗ Tres formas de dividir: /, // y %",
+    body: `<p>En Python hay <b>tres</b> maneras de dividir. Imagina que tienes <b>17 galletas</b> y las repartes en partes iguales entre <b>5 amigos</b>:</p>
+<ul>
+<li>Si las partes en pedacitos con decimales: cada amigo recibe <b>3.4</b> galletas → eso es <code>/</code>.</li>
+<li>Si solo das <b>galletas enteras</b> (sin partir ninguna): <code>5 × 3 = 15</code>, así que a cada amigo le tocan <b>3</b> galletas → eso es <code>//</code> (<b>división entera</b>).</li>
+<li>¿Cuántas galletas quedaron en la bolsa sin poder repartir? De 15 a 17 <b>sobran 2</b> → eso es <code>%</code> (<b>residuo</b> o módulo).</li>
+</ul>
 <table class="mini-table">
-<tr><th>Operador</th><th>¿Qué hace?</th><th>Con 17 y 5</th></tr>
-<tr><td><code>/</code></td><td>división normal (siempre da decimales)</td><td><code>3.4</code></td></tr>
-<tr><td><code>//</code></td><td>cuántas galletas le tocan a cada uno (división entera)</td><td><code>3</code></td></tr>
-<tr><td><code>%</code></td><td>cuántas galletas <b>sobran</b> (el residuo)</td><td><code>2</code></td></tr>
-</table>`,
-    example: `print(17 / 5)\nprint(17 // 5)\nprint(17 % 5)`,
-    after: `<p>💡 El <code>%</code> también sirve para saber si un número es par: si <code>n % 2</code> da <code>0</code>, ¡es par!</p>`,
+<tr><th>Operador</th><th>Pregunta que responde</th><th>Con 17 y 5</th></tr>
+<tr><td><code>/</code></td><td>¿Cuánto da la división normal (con decimales)?</td><td><code>3.4</code></td></tr>
+<tr><td><code>//</code></td><td>¿Cuántas veces <b>cabe entero</b> el 5 en el 17?</td><td><code>3</code></td></tr>
+<tr><td><code>%</code></td><td>¿Cuánto <b>sobra</b> después de repartir entero?</td><td><code>2</code></td></tr>
+</table>
+<p>🔑 Truco para comprobarlo siempre: <code>(divisor × cociente) + sobrante = total</code> → <code>(5 × 3) + 2 = 17</code>.</p>`,
+    example: `print(17 / 5)   # 3.4 (división normal)\nprint(17 // 5)  # 3   (a cada amigo le tocan 3 enteras)\nprint(17 % 5)   # 2   (sobran 2 galletas)`,
+    after: `<p><b>Más ejemplos para que no quede ninguna duda:</b></p>
+<ul>
+<li><b>División exacta (15 entre 5):</b> caben <code>3</code> exactas y no sobra nada → <code>15 // 5</code> da <code>3</code>, y <code>15 % 5</code> da <code>0</code>.</li>
+<li><b>Con sobrante (10 entre 3):</b> <code>3 × 3 = 9</code>, sobra <code>1</code> → <code>10 // 3</code> da <code>3</code>, y <code>10 % 3</code> da <code>1</code>.</li>
+<li><b>Cuando no alcanza ni para 1 (3 entre 5):</b> no alcanza ninguna galleta entera y sobran las 3 → <code>3 // 5</code> da <code>0</code>, y <code>3 % 5</code> da <code>3</code>.</li>
+<li><b>Pares e impares:</b> si divides entre 2 y sobra <code>0</code> (<code>n % 2 == 0</code>), el número es <b>par</b>; si sobra <code>1</code>, es <b>impar</b>.</li>
+</ul>`,
+    example2: `print(15 // 5, 15 % 5)  # 3 y sobran 0\nprint(10 // 3, 10 % 3)  # 3 y sobra 1\nprint(3 // 5, 3 % 5)    # 0 y sobran 3\nprint(8 % 2, 9 % 2)     # 0 (par), 1 (impar)`,
   },
   {
     title: "💪 Potencias",
@@ -112,7 +125,7 @@ const predict = [
       const [a, b] = parejaDivision(r);
       return { code: `a = ${a}\nb = ${b}\nprint(a // b)\nprint(a % b)` };
     },
-    hint: "// dice cuántas veces cabe b en a. % dice cuánto sobra.",
+    hint: "Piensa en repartir a galletas entre b amigos: // es cuántas enteras recibe cada uno (sin decimales) y % es cuántas sobran sin repartir.",
   },
   {
     id: "m2-p5", title: "Jerarquía con paréntesis",
@@ -148,7 +161,7 @@ const fill = [
       const [a, b] = parejaDivision(r);
       return { code: `galletas = ${a}\namigos = ${b}\nprint(galletas ___ amigos)`, answer: "%" };
     },
-    hint: "Hay un operador que da el sobrante de una división.",
+    hint: "La salida es lo que SOBRA después de repartir en partes iguales. En Python el operador del sobrante (residuo) es el signo de porcentaje: %.",
   },
   {
     id: "m2-f3", title: "División sin decimales",
@@ -156,7 +169,7 @@ const fill = [
       const [a, b] = parejaDivision(r);
       return { code: `a = ${a}\nb = ${b}\nprint(a ___ b)`, answer: "//" };
     },
-    hint: "La salida no tiene punto decimal: es una división entera.",
+    hint: "La salida es un entero sin decimales: cuántas veces cabe b en a. Para la división entera se usan dos barras: //.",
   },
   {
     id: "m2-f4", title: "Área de un cuadrado",
@@ -235,7 +248,7 @@ const bug = [
         requires: [{ re: /print\([^\n]*galletas[^\n]*amigos/, msg: "usa las variables galletas y amigos." }],
       };
     },
-    hint: "Nadie puede recibir media galleta decimal... Usa la división entera.",
+    hint: "Con una barra (/) siempre salen decimales. Cambia / por // para sacar solo las galletas enteras que le tocan a cada amigo.",
   },
   {
     id: "m2-b3", title: "El sombrero no es potencia",
@@ -270,7 +283,7 @@ const code = [
     gen: (r) => {
       const b = r.int(3, 15), h = r.int(2, 9);
       return {
-        prompt: `Crea las variables <code>base = ${b}</code> y <code>altura = ${h}</code>. Calcula el <code>area</code> (base por altura) y imprímela.`,
+        prompt: `Crea las variables <code>base = ${b}</code> y <code>altura = ${h}</code>. Calcula el <code>area</code> (base por altura) e imprímela.`,
         solution: `base = ${b}\naltura = ${h}\narea = base * altura\nprint(area)`,
         requires: [
           { re: /base\s*=/, msg: "crea la variable base." },
@@ -301,7 +314,7 @@ const code = [
     gen: (r) => {
       const [a, b] = parejaDivision(r);
       return {
-        prompt: `Hay <code>galletas = ${a}</code> y <code>amigos = ${b}</code>. Imprime en una línea cuántas galletas recibe cada uno y en otra línea cuántas sobran (solo los números).`,
+        prompt: `Hay <code>galletas = ${a}</code> y <code>amigos = ${b}</code>. Imprime en una línea cuántas galletas enteras recibe cada uno (con <code>//</code>) y en otra línea cuántas sobran (con <code>%</code>). Solo los números.`,
         solution: `galletas = ${a}\namigos = ${b}\nprint(galletas // amigos)\nprint(galletas % amigos)`,
         requires: [
           { re: /\/\//, msg: "usa // para lo que recibe cada uno." },
@@ -309,7 +322,7 @@ const code = [
         ],
       };
     },
-    hint: "print(galletas // amigos) y print(galletas % amigos)",
+    hint: "Primero cuántas enteras recibe cada uno: print(galletas // amigos). Luego cuántas sobran: print(galletas % amigos).",
   },
   {
     id: "m2-c4", title: "La cuenta del restaurante",

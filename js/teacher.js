@@ -5,6 +5,7 @@ import * as api from "./api.js";
 import { MISSIONS } from "./missions/index.js";
 import { BADGES, rankFor, practiceRank } from "./state.js";
 import { TYPE_INFO } from "./exercises.js";
+import { examLabel } from "./exam.js";
 
 let data = null;
 let mountFn = null;
@@ -275,7 +276,10 @@ function studentView(email) {
     h("section", { class: "card" },
       h("h2", {}, "📝 Exámenes"),
       exams.length || s.pendingExam ? h("ul", { class: "plain" },
-        exams.map(([id, x]) => h("li", {}, `${id}: ${x.score}/${x.total} (${fmt(x.at)})`)),
+        exams.map(([id, x]) => {
+          const att = x.attempts ? ` · ${x.attempts} intento${x.attempts === 1 ? "" : "s"}` : "";
+          return h("li", {}, `${examLabel(id, x)}: ${x.bestScore ?? x.score}/${x.total}${att} (${fmt(x.at)})`);
+        }),
         s.pendingExam ? h("li", { class: "warn-cell" }, `Pendiente por presentar: ${s.pendingExam}`) : null,
         data.exams.filter((x) => x.email === s.email && x.estado === "bloqueado").map((x) => h("li", { class: "warn-cell" }, `🔒 ${x.examen} bloqueado (${String(x.motivo).replace(/_/g, " ")})`,
           h("button", { class: "btn mini-btn", onclick: () => act("unlock", { email: s.email, examId: x.examen }, "Examen habilitado ✅") }, "Habilitar")))) :
@@ -344,16 +348,25 @@ function alertsTab() {
 // --------------------------- Premios ---------------------------------------------------------
 function prizesTab() {
   const list = data.redeems.filter((r) => inGroup(studentByEmail(r.email) || { grupo: "" }));
-  return h("section", { class: "card" },
-    h("h2", {}, "🎁 Canjes de premios"),
-    h("p", { class: "muted" }, "Los premios y sus puntos se editan en la pestaña \"Premios\" de la hoja de cálculo. Revisa las misiones y los requisitos antes de entregar el vale \"competente\"."),
-    list.length ? h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Fecha"), h("th", {}, "Estudiante"), h("th", {}, "Premio"), h("th", {}, "Puntos"), h("th", {}, "Para revisar"), h("th", {}, "Estado"), h("th", {}, ""))),
-      h("tbody", {}, list.map((c) => h("tr", {},
-        h("td", {}, fmt(c.fecha)), h("td", {}, c.nombre || c.email), h("td", {}, c.premio), h("td", {}, `${c.costo} pts`), h("td", { class: "muted" }, c.detalle || "—"), h("td", {}, c.estado === "entregado" ? "✅ entregado" : "⏳ pendiente"),
-        h("td", {}, h("button", { class: c.estado === "entregado" ? "btn ghost" : "btn primary", onclick: (e) => { e.target.disabled = true; act("redeemStatus", { row: c.fila, estado: c.estado === "entregado" ? "pendiente" : "entregado" }, c.estado === "entregado" ? "Marcado como pendiente" : "Marcado como entregado ✅"); } },
-          c.estado === "entregado" ? "Deshacer" : "Marcar entregado"))))))) :
-      h("p", { class: "muted" }, "Aún no hay canjes."));
+  const transfers = data.transfers || [];
+  return h("div", {},
+    h("section", { class: "card" },
+      h("h2", {}, "🎁 Canjes de premios"),
+      h("p", { class: "muted" }, "Los premios y sus puntos se editan en la pestaña \"Premios\" de la hoja de cálculo. Entre Jet, Jumbo y Bolitas cada estudiante elige 1 solo dulce (y al elegirlo sus Pycoins se reinician a 0)."),
+      list.length ? h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Fecha"), h("th", {}, "Estudiante"), h("th", {}, "Premio"), h("th", {}, "XP"), h("th", {}, "Para revisar"), h("th", {}, "Estado"), h("th", {}, ""))),
+        h("tbody", {}, list.map((c) => h("tr", {},
+          h("td", {}, fmt(c.fecha)), h("td", {}, c.nombre || c.email), h("td", {}, c.premio), h("td", {}, `${c.costo} XP`), h("td", { class: "muted" }, c.detalle || "—"), h("td", {}, c.estado === "entregado" ? "✅ entregado" : "⏳ pendiente"),
+          h("td", {}, h("button", { class: c.estado === "entregado" ? "btn ghost" : "btn primary", onclick: (e) => { e.target.disabled = true; act("redeemStatus", { row: c.fila, estado: c.estado === "entregado" ? "pendiente" : "entregado" }, c.estado === "entregado" ? "Marcado como pendiente" : "Marcado como entregado ✅"); } },
+            c.estado === "entregado" ? "Deshacer" : "Marcar entregado"))))))) :
+        h("p", { class: "muted" }, "Aún no hay canjes.")),
+    h("section", { class: "card" },
+      h("h2", {}, "🪙 Transferencias de Pycoins entre estudiantes"),
+      transfers.length ? h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Fecha"), h("th", {}, "De"), h("th", {}, "Para"), h("th", {}, "Pycoins"), h("th", {}, "Mensaje"))),
+        h("tbody", {}, transfers.map((t) => h("tr", {},
+          h("td", {}, fmt(t.fecha)), h("td", {}, t.de), h("td", {}, t.para), h("td", {}, `${t.monto}`), h("td", { class: "muted" }, t.nota || "—")))))) :
+        h("p", { class: "muted" }, "Aún no hay transferencias de Pycoins entre compañeros.")));
 }
 
 // --------------------------- Grupos ----------------------------------------------------------

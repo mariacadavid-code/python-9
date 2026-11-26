@@ -286,3 +286,65 @@ body::before { display: none; }
 .teacher .progress { background: #e4e8ec; border-radius: 99px; }
 img[src*="logo-ser-school"] { mix-blend-mode: multiply; }
 #topbar[hidden] { display: none !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) #topbar { background: var(--card); color: var(--ink); }
+  :root:not([data-theme="light"]) #topbar .nav-link,
+  :root:not([data-theme="light"]) #topbar .rank-chip,
+  :root:not([data-theme="light"]) #topbar .switch { color: var(--ink); }
+  :root:not([data-theme="light"]) #topbar .nav-link.active,
+  :root:not([data-theme="light"]) #topbar .pill { background: var(--brand-soft); color: var(--ink); }
+}
+:root[data-theme="dark"] #topbar { background: var(--card); color: var(--ink); }
+:root[data-theme="dark"] #topbar .nav-link,
+:root[data-theme="dark"] #topbar .rank-chip,
+:root[data-theme="dark"] #topbar .switch { color: var(--ink); }
+:root[data-theme="dark"] #topbar .nav-link.active,
+:root[data-theme="dark"] #topbar .pill { background: var(--brand-soft); color: var(--ink); }
+
+/* ---------- Simulación, entrada de datos, revisión de exámenes y Tienda de avatares ---------- */
+.sim-note { margin: 8px 0 0; font-size: 0.84rem; color: var(--muted); }
+.stdin-preview .console { color: #b9e4ff; }
+.runnable pre.code { padding-top: 44px; }
+.runnable-in { margin-top: 8px; }
+.runnable-in .stdin { margin-top: 4px; }
+
+.exam-review { display: grid; gap: 12px; margin-top: 12px; }
+.review-item { margin: 0; border-left: 5px solid var(--line); }
+.review-item.ok { border-left-color: var(--ok); }
+.review-item.bad { border-left-color: var(--bad); }
+.review-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.review-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.review-cols .console { margin: 6px 0 0; }
+.expected-sol { color: #ffe9a8; }
+
+.shop-banner { display: grid; grid-template-columns: auto 1fr; gap: 20px; align-items: center; }
+.shop-preview { padding: 12px; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 14px; }
+.shop-item { display: grid; justify-items: center; text-align: center; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 12px; }
+.shop-item.equipped { border-color: var(--brand); background: var(--brand-soft); }
+.shop-art svg { display: block; }
+.shop-item .btn { width: 100%; padding: 8px 12px; font-size: 0.86rem; }
+@media (max-width: 720px) { .shop-banner { grid-template-columns: 1fr; justify-items: center; text-align: center; } }
+
+.review-list { margin: 0; }
+.mistake-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0 !important; }
+.review-done-card { text-align: center; padding: 14px 8px; }
+
+.daily-card { border-left: 5px solid var(--lime); }
+.daily-card.done { border-left-color: var(--ok); }
+.topic-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.topic-pill { font: 700 0.84rem var(--f-head); background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; cursor: pointer; transition: transform 0.15s; }
+.topic-pill:hover:not(:disabled) { border-color: var(--brand); transform: translateY(-1px); }
+.topic-pill.on { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.topic-pill:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ---------- Billetera digital de Pycoins (separada de XP) ---------- */
+.coins-chip { display: inline-flex; align-items: baseline; gap: 5px; background: var(--brand-soft); color: var(--brand); text-decoration: none; padding: 8px 14px; border-radius: 999px; font-weight: 800; font-size: 0.84rem; white-space: nowrap; }
+.coins-chip:hover { filter: brightness(0.96); }
+.coins-chip b { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.wallet-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.wallet-cards .card { margin: 0; }
+.wallet-main { border-left: 5px solid var(--lime); }
+.wallet-form { display: grid; gap: 10px; }
+.tx-in { color: var(--ok); font-weight: 800; white-space: nowrap; }
+.tx-out { color: var(--bad); font-weight: 800; white-space: nowrap; }

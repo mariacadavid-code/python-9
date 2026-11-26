@@ -1,17 +1,17 @@
 // Aplicación principal: inicio de sesión, rutas y vistas.
 import { CFG, h, toast, modal, decodeJwt, codeBlock, seedFrom, friendlyError } from "./util.js";
 import * as api from "./api.js";
-import { S, defaultState, rankFor, RANKS, BADGES, XP_BY_TYPE, save, flush, markSolved, markFail, award, PRACTICE_RANKS, practiceRank } from "./state.js";
+import { S, defaultState, rankFor, RANKS, BADGES, XP_BY_TYPE, save, flush, markSolved, markFail, award, PRACTICE_RANKS, practiceRank, pycoinsBalance, syncWalletNet } from "./state.js";
 import * as sup from "./supervisor.js";
 import { MISSIONS } from "./missions/index.js";
 import { TYPE_INFO, prepare, render, solutionText, editor } from "./exercises.js";
-import { openExam } from "./exam.js";
+import { openExam, openExamReview, examLabel, canRetakeExam, currentExamId, MAX_EXAM_ATTEMPTS } from "./exam.js";
 import { renderTeacher } from "./teacher.js";
 import { initA11y, listenButton, plainText, stopSpeaking } from "./a11y.js";
 import { buddy } from "./honti.js";
-import { aiPanel } from "./ai.js";
+import { aiPanel, reviewPanel, collectMistakes, dailyLabProgress, DAILY_LAB_COINS } from "./ai.js";
 import { viewProfile } from "./profile.js";
-import { avatarSVG, avatarState } from "./avatar.js";
+import { avatarSVG, avatarState, COLORS, ACCESSORIES, FRAMES, isUnlocked, buyAvatarItem } from "./avatar.js";
 import { runPython, warmup } from "./py.js";
 import { LANDING_HTML } from "./landing.js";
 
@@ -96,6 +96,7 @@ async function startSession(user) {
     return showLogin("No pudimos entrar: " + e.message);
   }
   S.state = Object.assign(defaultState(), data.state || {});
+  S.walletNet = Number(data.walletNet) || 0;
   prizes = data.prizes || [];
   isTeacher = !!data.isTeacher;
   // Los docentes pueden recorrer todo el curso sin que quede registrado como progreso ni supervisión.
@@ -129,7 +130,7 @@ function askGroup(groups) {
 }
 
 function reportEvent(ev) {
-  const event = { ...ev, examId: S.state.pendingExam?.id || "" };
+  const event = { ...ev, examId: currentExamId() || S.state.pendingExam?.id || "" };
   if (ev.grave) api.beacon("event", { event });
   else api.call("event", { event }).catch(() => {});
 }
@@ -214,7 +215,7 @@ function renderTopbar() {
       isTeacher && link("#/profe", "Panel docente", "teacher-link"),
       link("#/", isTeacher ? "Curso" : "Inicio"),
       link("#/lab", labUnlocked() ? "Laboratorio" : "🔒 Laboratorio"),
-      !isTeacher && link("#/premios", "Premios"),
+      !isTeacher && link("#/premios", "Premios y tienda"),
       !isTeacher && link("#/perfil", "Mi perfil")),
     isTeacher ? h("div", { class: "me" },
       h("label", { class: "switch", title: "Con el modo abierto puedes entrar a cualquier misión y nivel sin desbloquear nada. Apágalo para ver el curso como lo ve un estudiante." },
@@ -224,7 +225,8 @@ function renderTopbar() {
     h("div", { class: "me" },
       h("a", { href: "#/perfil", class: "avatar-chip", title: "Mi perfil", "aria-label": "Mi perfil", html: avatarSVG(avatarState(), 36) }),
       h("span", { class: "rank-chip", title: "Tu rango de práctica con IA" }, `Rango ${pr.name}`),
-      h("div", { class: "pts", title: "Tus puntos. Con ellos llegas a los premios." }, h("b", {}, st.xp), " puntos")),
+      h("div", { class: "pts", title: "Tu experiencia acumulada (XP). Nunca se gasta y cuenta para los premios del curso." }, h("b", {}, st.xp), " XP"),
+      h("a", { href: "#/premios/billetera", class: "coins-chip", title: "Tu billetera digital de Pycoins: compra avatares o compártelos con compañeros." }, "🪙 ", h("b", {}, pycoinsBalance()), " Pycoins")),
   );
 }
 
@@ -236,8 +238,8 @@ function route() {
   renderTopbar();
   if (parts[0] === "m") return viewMission(Number(parts[1]), parts[2] || "dossier");
   if (parts[0] === "ex") return viewExercise(parts[1]);
-  if (parts[0] === "lab") return viewLab();
-  if (parts[0] === "premios") return viewPrizes();
+  if (parts[0] === "lab") return viewLab(parts[1]);
+  if (parts[0] === "premios") return viewPrizes(parts[1] || "curso");
   if (parts[0] === "perfil" && !isTeacher) return viewProfile(mount);
   if (parts[0] === "profe" && isTeacher) return renderTeacher(mount, parts.slice(1));
   return viewHome();
@@ -268,6 +270,45 @@ function viewHome() {
     : !st.read["m" + cur.id] ? h("a", { class: "btn primary big", href: `#/m/${cur.id}` }, `Empezar la Misión ${cur.id}`)
       : next ? h("a", { class: "btn primary big", href: `#/ex/${next.id}` }, `Seguir: ejercicio ${pos} de ${total}`)
         : h("a", { class: "btn primary big", href: `#/m/${cur.id}/ejercicios` }, "Ver ejercicios");
+  const examEntries = Object.entries(st.exams || {}).sort(([, x], [, y]) => (y.at || 0) - (x.at || 0));
+  const examsCard = !isTeacher && examEntries.length
+    ? h("section", { class: "card" },
+        h("div", { class: "tp-head" },
+          h("h2", { style: { margin: 0 } }, "📝 Mis exámenes"),
+          h("a", { class: "btn ghost", href: "#/perfil" }, "Ver en mi perfil")),
+        h("ul", { class: "plain" }, examEntries.map(([id, info]) => {
+          const title = examLabel(id, info);
+          const best = Number(info.bestScore ?? info.score ?? 0);
+          const total = Number(info.total || CFG.EXAM_QUESTIONS);
+          const attempts = Number(info.attempts || 1);
+          const retry = canRetakeExam(info);
+          const pe = { id, mission: info.mission || 1, title, final: !!info.final };
+          return h("li", { class: "group-row" },
+            h("strong", {}, title),
+            h("span", { class: "pill" }, `${best}/${total}`),
+            h("span", { class: "muted" }, `Intento ${attempts}/${MAX_EXAM_ATTEMPTS}`),
+            info.lastReview?.length ? h("button", { class: "btn ghost", onclick: () => openExamReview(id) }, "Ver revisión") : null,
+            retry ? h("button", { class: "btn primary", onclick: () => openExam(pe) }, `Repetir (${attempts + 1}/${MAX_EXAM_ATTEMPTS})`) : null);
+        })))
+    : null;
+  const dp = !isTeacher && labUnlocked() ? dailyLabProgress() : null;
+  const pendingMistakes = dp ? collectMistakes().pending.length : 0;
+  const dailyCard = dp
+    ? h("section", { class: `card daily-card ${dp.bonusDone ? "done" : ""}` },
+        h("div", { class: "tp-head" },
+          h("div", {},
+            h("p", { class: "eyebrow" }, "Reto diario con Honti · Laboratorio"),
+            h("h2", { style: { margin: "4px 0" } }, dp.bonusDone ? "✅ ¡Reto de hoy cumplido!" : `Resuelve ${dp.goal} ejercicios hoy en el Laboratorio`),
+            h("p", { class: "muted", style: { margin: 0, fontSize: "0.88rem" } }, dp.bonusDone
+              ? `Ganaste +${DAILY_LAB_COINS} Pycoins extra para tu avatar · Llevas ${dp.daysCount} día${dp.daysCount === 1 ? "" : "s"} practicando.`
+              : `Llevas ${dp.doneToday} de ${dp.goal}. Al llegar a ${dp.goal} ganas +${DAILY_LAB_COINS} Pycoins extra para la Tienda de avatares.`)),
+          h("div", { class: "row", style: { margin: 0 } },
+            pendingMistakes ? h("a", { class: "btn ghost", href: "#/lab/repaso" }, `🔁 Repasar errores (${pendingMistakes})`) : null,
+            h("a", { class: "btn lime", href: "#/lab" }, dp.bonusDone ? "Seguir en el Laboratorio" : "Ir al Laboratorio"))),
+        h("div", { class: "progress", style: { marginTop: "12px" } },
+          h("i", { style: { width: Math.min(100, Math.round((dp.doneToday / dp.goal) * 100)) + "%" } }),
+          h("span", {}, `${Math.min(dp.doneToday, dp.goal)}/${dp.goal}`)))
+    : null;
   mount(
     examBanner(),
     h("section", { class: "hero2" },
@@ -279,8 +320,11 @@ function viewHome() {
       h("div", { class: "hero-stats2" },
         h("span", {}, h("b", {}, st.solvedCount), " resueltos"),
         h("span", {}, h("b", {}, st.xp), " puntos"),
+        h("span", {}, h("b", {}, pycoinsBalance()), " Pycoins"),
         h("span", {}, h("b", {}, st.badges.length), " insignias"))),
     found ? goalsStrip(found.mission, found.levelIdx, next) : null,
+    dailyCard,
+    examsCard,
     routeCard(),
     h("h2", { class: "section-title" }, "Misiones"),
     h("div", { class: "mission-grid" }, MISSIONS.map(missionCard)),
@@ -312,18 +356,26 @@ function viewMission(id, tab) {
   mount(examBanner(), head, tabs, tab === "ejercicios" && read ? exerciseList(m) : dossierView(m));
 }
 
-function runnable(code) {
+function runnable(code, stdin = []) {
   const out = h("pre", { class: "console", hidden: true });
+  const hasIn = Array.isArray(stdin) && stdin.length > 0;
+  const stdinEl = hasIn ? h("textarea", { class: "stdin", rows: Math.max(1, stdin.length), value: stdin.join("\n"), "aria-label": "Datos de prueba para input()" }) : null;
+  if (stdinEl) stdinEl.value = stdin.join("\n");
   const btn = h("button", { class: "btn mini-run", onclick: async () => {
     btn.disabled = true;
     btn.textContent = "⏳";
-    const r = await runPython(code);
+    const lines = stdinEl ? stdinEl.value.split("\n").filter((x) => x !== "") : [];
+    const r = await runPython(code, lines);
     out.hidden = false;
     out.textContent = (r.out || "") + (r.err ? friendlyError(r.err) : "");
     btn.disabled = false;
     btn.textContent = "▶ Probar";
   } }, "▶ Probar");
-  return h("div", { class: "runnable" }, codeBlock(code), btn, out);
+  return h("div", { class: "runnable" },
+    codeBlock(code),
+    btn,
+    stdinEl && h("div", { class: "runnable-in" }, h("div", { class: "label" }, "⌨️ Datos de prueba (puedes cambiarlos antes de pulsar Probar)"), stdinEl),
+    out);
 }
 
 function dossierView(m) {
@@ -334,9 +386,9 @@ function dossierView(m) {
       h("h2", {}, sec.title),
       listenButton(() => `${sec.title}. ${plainText(sec.body)} ${plainText(sec.after)}`),
       h("div", { class: "nosel", html: sec.body }),
-      sec.example && runnable(sec.example),
+      sec.example && runnable(sec.example, sec.exampleStdin),
       sec.after && h("div", { class: "nosel", html: sec.after }),
-      sec.example2 && runnable(sec.example2))),
+      sec.example2 && runnable(sec.example2, sec.example2Stdin))),
     h("div", { class: "card center" },
       read ? h("a", { class: "btn primary big", href: `#/m/${m.id}/ejercicios` }, "Ir a los ejercicios 🏋️")
         : h("button", { class: "btn primary big", onclick: () => {
@@ -533,12 +585,14 @@ async function viewExercise(id) {
       paintGoals();
       exBuddy.say("¡Bien hecho! " + shortGoal(m, levelIdx).replace(/^[^A-Za-z¡]+/, ""), "cheer", true);
       const lv = m.levels[levelIdx];
-      feedback.replaceChildren(
+      feedback.replaceChildren(...[
         h("strong", {}, gain ? `🎉 ¡Correcto! +${gain} XP` : "🎉 ¡Correcto!"),
+        res.note ? h("div", { class: "muted", style: { marginTop: "4px" } }, `💡 ${res.note}`) : null,
         h("div", { class: "muted" }, `Llevas ${levelSolved(lv)} de ${lv.exercises.length} en este nivel. ${shortGoal(m, levelIdx)}`),
         h("div", { class: "row" },
           h("button", { class: "btn ghost", onclick: () => { st.variant[ex.id] = (st.variant[ex.id] || 0) + 1; save(); viewExercise(ex.id); } }, "🔁 Otra variante"),
-          next ? h("a", { class: "btn primary", href: `#/ex/${next.id}` }, "Siguiente ▶") : h("a", { class: "btn primary", href: `#/m/${m.id}/ejercicios` }, "Volver a la misión")));
+          next ? h("a", { class: "btn primary", href: `#/ex/${next.id}` }, "Siguiente ▶") : h("a", { class: "btn primary", href: `#/m/${m.id}/ejercicios` }, "Volver a la misión")),
+      ].filter(Boolean));
       celebrate();
       if (!wasSolved) {
         const stats = missionStats(m);
@@ -550,7 +604,11 @@ async function viewExercise(id) {
     const fails = wasSolved ? attempts : markFail(ex);
     feedback.className = "feedback bad";
     const cheers = ["Equivocarse es parte de aprender 💪", "¡Casi! Respira y vuelve a mirar el enunciado 👀", "Cada intento te acerca más 🚀"];
-    feedback.replaceChildren(h("strong", {}, res.msg), res.out != null && h("pre", { class: "console" }, res.out), h("div", { class: "cheer" }, cheers[(attempts - 1) % cheers.length]));
+    feedback.replaceChildren(...[
+      h("strong", {}, res.msg),
+      res.out != null ? h("pre", { class: "console" }, res.out) : null,
+      h("div", { class: "cheer" }, cheers[(attempts - 1) % cheers.length]),
+    ].filter(Boolean));
     exBuddy.say("Sin afán. Mira otra vez, línea por línea.", "hug");
     checkBtn.disabled = false;
     // Cada 2 fallos: se muestra la solución y llega una variante nueva para practicar de verdad.
@@ -579,9 +637,10 @@ function celebrate() {
   setTimeout(() => layer.remove(), 2200);
 }
 
-// ---------- Laboratorio (compilador libre) ----------
+// ---------- Laboratorio (práctica con IA, repaso de errores y compilador libre) ----------
 let labTab = "ia";
-function viewLab() {
+function viewLab(requestedTab) {
+  if (requestedTab && ["ia", "repaso", "libre"].includes(requestedTab)) labTab = requestedTab;
   if (!labUnlocked()) {
     mount(h("section", { class: "card center" },
       h("div", { class: "logo-big" }, "🔒"),
@@ -603,22 +662,30 @@ function viewLab() {
     const r = await runPython(ed.value, stdin.value.split("\n").filter((x) => x !== ""));
     out.textContent = (r.out || "") + (r.err ? (r.out ? "\n" : "") + friendlyError(r.err) : "") || "(el programa no imprimió nada)";
     out.classList.toggle("has-error", !!r.err);
+    if (!r.err && !isTeacher) { award("lab-curioso"); save(); }
     run.disabled = false;
     run.textContent = "▶ Ejecutar";
   } }, "▶ Ejecutar");
   const free = h("section", { class: "card" },
     h("p", { class: "muted" }, "Python 3 de verdad, corriendo en tu navegador. Experimenta sin miedo: aquí nada da puntos ni quita."),
     ed.el, h("div", { class: "row" }, run), stdin, h("div", { class: "label" }, "Salida"), out);
-  const tab = (id, label) => h("a", { href: "#/lab", class: labTab === id ? "active" : "", onclick: (e) => { e.preventDefault(); labTab = id; viewLab(); } }, label);
+  const { pending } = collectMistakes();
+  const tab = (id, label) => h("a", { href: `#/lab${id === "ia" ? "" : "/" + id}`, class: labTab === id ? "active" : "", onclick: (e) => { e.preventDefault(); labTab = id; viewLab(id); } }, label);
+  const body = labTab === "ia" ? aiPanel({ celebrate }) : labTab === "repaso" ? reviewPanel({ celebrate }) : free;
   mount(
     h("h1", { style: { margin: "0 0 12px" } }, "Laboratorio"),
-    h("div", { class: "tabs" }, tab("ia", "Práctica con IA"), tab("libre", "Laboratorio libre")),
-    labTab === "ia" ? aiPanel({ celebrate }) : free);
+    h("div", { class: "tabs" },
+      tab("ia", "Práctica con IA"),
+      tab("repaso", pending.length ? `🔁 Repasa tus errores (${pending.length})` : "🔁 Repasa tus errores"),
+      tab("libre", "Laboratorio libre")),
+    body);
 }
 
-// ---------- Premios e insignias ----------
+// ---------- Premios, Tienda de avatares e insignias ----------
 const PRIZE_ART = {
   chocolatina: ["var(--lime-soft)", '<svg viewBox="0 0 80 80" fill="none" stroke="#344151" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"><rect x="12" y="26" width="56" height="30" rx="8" fill="#26588A"/><path d="M12 41h56M30 26v30M50 26v30" stroke="#F4F4F4"/><path d="M26 26 14 18M54 26l12-8"/></svg>'],
+  jumbo: ["var(--lime-soft)", '<svg viewBox="0 0 80 80" fill="none" stroke="#344151" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"><rect x="10" y="22" width="60" height="36" rx="9" fill="#36424F"/><rect x="18" y="29" width="44" height="22" rx="4" fill="#C7EF39" stroke="#344151" stroke-width="3"/><circle cx="30" cy="40" r="3.5" fill="#344151"/><circle cx="40" cy="40" r="3.5" fill="#344151"/><circle cx="50" cy="40" r="3.5" fill="#344151"/></svg>'],
+  "bolitas-jet": ["var(--lime-soft)", '<svg viewBox="0 0 80 80" fill="none" stroke="#344151" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"><circle cx="28" cy="48" r="13" fill="#26588A"/><circle cx="52" cy="48" r="13" fill="#26588A"/><circle cx="40" cy="29" r="13" fill="#36424F"/><circle cx="36" cy="25" r="2.5" fill="#C7EF39" stroke="none"/><circle cx="24" cy="44" r="2.5" fill="#C7EF39" stroke="none"/><circle cx="48" cy="44" r="2.5" fill="#C7EF39" stroke="none"/></svg>'],
   competente: ["var(--brand-soft)", '<svg viewBox="0 0 80 80" fill="none" stroke="#26588A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="20" width="60" height="40" rx="9"/><path d="M10 34h60M24 48h16M24 54h28"/><circle cx="58" cy="46" r="6" fill="#CCEF3A" stroke="#CCEF3A"/></svg>'],
   "clase-libre": ["var(--brand-soft)", '<svg viewBox="0 0 80 80" fill="none" stroke="#26588A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><circle cx="26" cy="30" r="8"/><circle cx="54" cy="30" r="8"/><path d="M10 62a16 16 0 0 1 32 0M38 62a16 16 0 0 1 32 0"/><path d="M40 12v7" stroke="#CCEF3A" stroke-width="6"/></svg>'],
 };
@@ -627,14 +694,172 @@ const REQ_LABEL = {
   proyecto: "Proyecto final con IA entregado",
   sin_bloqueos: "Ningún examen bloqueado",
 };
+const CANDY_IDS = ["chocolatina", "jumbo", "bolitas-jet"];
 const fmtN = (n) => Number(n).toLocaleString("es-CO");
+const fmtDate = (d) => {
+  if (!d) return "—";
+  const t = new Date(d);
+  return Number.isNaN(t.getTime()) ? "—" : t.toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" });
+};
 
-async function viewPrizes() {
-  mount(h("p", { class: "center loading" }, "Cargando tus premios…"));
+function walletSection(wInfo, rerender) {
+  const balance = Number(wInfo.balance ?? pycoinsBalance());
+  const peers = wInfo.peers || [];
+  const leftToday = Math.max(0, (wInfo.dailyLimit || 100) - (wInfo.dailySent || 0));
+
+  const search = h("input", { class: "text-input", placeholder: "Buscar compañero de tu grupo por nombre…", "aria-label": "Buscar compañero" });
+  const peerSel = h("select", { class: "select big-select", "aria-label": "Compañero destinatario" });
+  const fillPeers = () => {
+    const q = search.value.trim().toLowerCase();
+    const list = peers.filter((p) => !q || `${p.nombre} ${p.grupo}`.toLowerCase().includes(q));
+    peerSel.replaceChildren(
+      h("option", { value: "" }, list.length ? "Elige un compañero…" : "No hay coincidencias"),
+      ...list.map((p) => h("option", { value: p.id }, `${p.nombre}${p.grupo ? ` · Grupo ${p.grupo}` : ""}`)),
+    );
+  };
+  search.addEventListener("input", fillPeers);
+  fillPeers();
+
+  const amt = h("input", { class: "text-input", type: "number", min: "1", max: String(Math.max(1, Math.min(balance, leftToday))), placeholder: "Cantidad", "aria-label": "Cantidad de Pycoins" });
+  const note = h("input", { class: "text-input", maxlength: "60", placeholder: "Mensaje opcional (ej. ¡Gracias por ayudarme!)", "aria-label": "Mensaje opcional" });
+  const errEl = h("p", { class: "error", style: { margin: "6px 0 0" } });
+  const sendBtn = h("button", { class: "btn primary", disabled: balance < 1 || leftToday < 1 || !peers.length, onclick: () => {
+    errEl.textContent = "";
+    const to = peerSel.value;
+    const toName = peerSel.selectedOptions[0]?.textContent || to;
+    const amount = Math.floor(Number(amt.value) || 0);
+    if (!to) { errEl.textContent = "Elige a qué compañero le quieres enviar."; return; }
+    if (amount < 1) { errEl.textContent = "Escribe una cantidad de al menos 1 Pycoin."; return; }
+    if (amount > balance) { errEl.textContent = `Solo tienes ${balance} Pycoins disponibles.`; return; }
+    if (amount > leftToday) { errEl.textContent = `Hoy solo te quedan ${leftToday} Pycoins de tu límite diario de envío.`; return; }
+    modal({
+      title: `¿Enviar ${amount} Pycoins?`,
+      body: h("p", {}, `Le vas a transferir ${amount} Pycoins a ${toName}${note.value.trim() ? ` con el mensaje "${note.value.trim()}"` : ""}.`),
+      actions: [
+        { label: "Cancelar", kind: "ghost" },
+        { label: "Sí, enviar 🪙", kind: "primary", onclick: async () => {
+          sendBtn.disabled = true;
+          try {
+            await flush();
+            const res = await api.call("walletTransfer", { to, amount, nota: note.value.trim() });
+            if (res?.net != null) syncWalletNet(res.net);
+            toast(`¡Enviaste ${amount} Pycoins a ${toName}! 🪙`, "win", 3500);
+            rerender();
+          } catch (e) {
+            toast("No se pudo enviar: " + e.message, "error", 4000);
+            sendBtn.disabled = false;
+          }
+        } },
+      ],
+    });
+  } }, "Enviar Pycoins 🪙");
+
+  const txLabel = { transferencia: "Transferencia", compra_avatar: "Tienda de avatares", canje_dulce: "Canje de dulce" };
+  const hist = wInfo.history || [];
+
+  return h("div", {},
+    h("div", { class: "wallet-cards" },
+      h("section", { class: "card wallet-main" },
+        h("p", { class: "eyebrow" }, "🪙 Mi billetera digital"),
+        h("p", { class: "cost" }, fmtN(balance), " ", h("small", {}, "Pycoins disponibles")),
+        h("p", { class: "muted", style: { margin: "8px 0 0", fontSize: "0.86rem" } },
+          `Ganados: ${fmtN(wInfo.earned || 0)} · Recibidos: +${fmtN(wInfo.received || 0)} · Enviados: -${fmtN(wInfo.sent || 0)} · Gastados: -${fmtN(wInfo.spent || 0)}`),
+        h("div", { class: "row" }, h("a", { class: "btn lime", href: "#/premios/avatares" }, "Ir a la Tienda de avatares"))),
+      h("section", { class: "card" },
+        h("p", { class: "eyebrow" }, "⭐ Experiencia del curso (aparte)"),
+        h("p", { class: "cost" }, fmtN(S.state.xp), " ", h("small", {}, "XP acumulados")),
+        h("p", { class: "muted", style: { margin: "8px 0 0", fontSize: "0.86rem" } }, "Tu experiencia (XP) está separada de tus Pycoins: nunca se gasta ni se transfiere. Cuenta para los premios del curso y el promedio de tu grupo."))),
+    h("section", { class: "card" },
+      h("h2", {}, "Enviar Pycoins a un compañero"),
+      h("p", { class: "muted", style: { marginTop: 0 } }, `Puedes compartir Pycoins con compañeros de tu grupo para agradecer ayuda o hacer equipo. Límite diario: ${wInfo.dailySent || 0} de ${wInfo.dailyLimit || 100} Pycoins enviados hoy.`),
+      h("div", { class: "wallet-form" },
+        search,
+        peerSel,
+        h("div", { class: "row", style: { marginTop: 0 } }, amt, note, sendBtn)),
+      errEl),
+    h("section", { class: "card" },
+      h("h2", {}, "Historial de movimientos"),
+      hist.length
+        ? h("div", { class: "table-wrap" }, h("table", {},
+            h("thead", {}, h("tr", {}, h("th", {}, "Fecha"), h("th", {}, "Tipo"), h("th", {}, "Con"), h("th", {}, "Mensaje"), h("th", {}, "Monto"))),
+            h("tbody", {}, hist.map((tx) => h("tr", {},
+              h("td", { class: "muted" }, fmtDate(tx.fecha)),
+              h("td", {}, txLabel[tx.tipo] || tx.tipo),
+              h("td", {}, tx.otro || "—"),
+              h("td", { class: "muted" }, tx.nota || "—"),
+              h("td", { class: tx.dir === "in" ? "tx-in" : "tx-out" }, `${tx.dir === "in" ? "+" : "-"}${fmtN(tx.monto)}`))))))
+        : h("p", { class: "muted" }, "Aún no tienes movimientos. Cuando envíes, recibas o compres un avatar, aparecerán aquí.")));
+}
+
+function avatarShopSection(rerender) {
+  const av = avatarState();
+  const balance = pycoinsBalance();
+  const preview = h("div", { class: "pf-avatar shop-preview", html: avatarSVG(av, 148) });
+
+  const renderGroup = (title, groupKey, items) => {
+    const shopItems = items.filter((x) => x.price);
+    return h("section", { class: "card" },
+      h("h2", {}, title),
+      h("div", { class: "shop-grid" }, shopItems.map((item) => {
+        const owned = isUnlocked(item, groupKey);
+        const equipped = av[groupKey] === item.id;
+        const canBuy = balance >= item.price;
+        const mockAv = { ...av, [groupKey]: item.id };
+        const btn = h("button", {
+          class: `btn ${equipped ? "ghost" : owned ? "primary" : canBuy ? "lime" : ""}`,
+          disabled: equipped || (!owned && !canBuy),
+          onclick: async () => {
+            if (owned) {
+              av[groupKey] = item.id;
+              save();
+              toast(`Equipaste: ${item.name}`, "win", 1800);
+              rerender();
+              return;
+            }
+            btn.disabled = true;
+            btn.textContent = "Comprando…";
+            const res = await buyAvatarItem(groupKey, item);
+            if (!res.ok) { toast(res.msg, "warn", 2800); rerender(); return; }
+            toast(`¡Compraste y equipaste ${item.name}!`, "win", 2400);
+            rerender();
+          },
+        }, equipped ? "Equipado ✓" : owned ? "Equipar" : canBuy ? `Comprar (${item.price})` : `Faltan ${item.price - balance}`);
+        return h("article", { class: `shop-item ${equipped ? "equipped" : ""}` },
+          h("div", { class: "shop-art", html: avatarSVG(mockAv, 112) }),
+          h("strong", {}, item.name),
+          owned
+            ? h("span", { class: "tagpill lime" }, equipped ? "Equipado ✓" : "En tu colección")
+            : h("span", { class: "tagpill" }, `${item.price} Pycoins`),
+          btn);
+      })));
+  };
+
+  return h("div", {},
+    h("section", { class: "card shop-banner" },
+      preview,
+      h("div", { class: "shop-banner-info" },
+        h("p", { class: "eyebrow" }, "Tienda de avatares · Honti"),
+        h("h2", { style: { margin: "4px 0 8px" } }, `Saldo en tu billetera: ${fmtN(balance)} Pycoins`),
+        h("p", { class: "muted", style: { margin: "0 0 12px" } }, "Personaliza la foto de perfil de Honti usando tus Pycoins. Cada compra queda en tu billetera y nunca baja tu experiencia (XP)."),
+        h("div", { class: "row", style: { marginTop: 0 } },
+          h("a", { class: "btn ghost", href: "#/premios/billetera" }, "Ver mi billetera"),
+          h("a", { class: "btn ghost", href: "#/perfil" }, "Ir a Mi perfil")))),
+    renderGroup("Fondos de avatar", "color", COLORS),
+    renderGroup("Accesorios para Honti", "acc", ACCESSORIES),
+    renderGroup("Marcos de perfil", "frame", FRAMES));
+}
+
+async function viewPrizes(tab = "curso") {
+  mount(h("p", { class: "center loading" }, "Cargando premios y billetera…"));
   let info;
   try { info = await api.call("prizesInfo"); } catch { info = { prizes, group: null, incidentes: 0, canjes: [] }; }
+  if (info.walletNet != null) syncWalletNet(info.walletNet);
+  let wInfo = null;
+  if (tab === "billetera") {
+    try { await flush(); wInfo = await api.call("walletInfo"); if (wInfo.net != null) syncWalletNet(wInfo.net); }
+    catch { wInfo = { balance: pycoinsBalance(), earned: S.state.coins || 0, received: 0, sent: 0, spent: 0, dailySent: 0, dailyLimit: 100, history: [], peers: [] }; }
+  }
   const st = S.state;
-  const r = rankFor(st.xp);
   const route = routeMissions();
   const reqOk = {
     misiones8: route.every(missionDone),
@@ -642,61 +867,90 @@ async function viewPrizes() {
     sin_bloqueos: (info.incidentes || 0) === 0,
   };
   const claimed = (id) => (info.canjes || []).filter((c) => c.premio === id);
+  const candyTaken = (info.canjes || []).find((c) => CANDY_IDS.includes(c.premio));
 
   const card = (p) => {
     const [bg, art] = PRIZE_ART[p.id] || PRIZE_ART.chocolatina;
     const group = p.tipo === "grupal";
+    const isCandy = CANDY_IDS.includes(p.id);
     const have = group ? Math.round(info.group?.promedio || 0) : st.xp;
     const pct = Math.min(100, Math.round((have / p.costo) * 100));
     const reqs = (p.requisitos || []).map((k) => ({ k, ok: !!reqOk[k] }));
     const mine = claimed(p.id);
     const done = !group && mine.length >= (p.max || 1);
+    const otherCandy = isCandy && candyTaken && candyTaken.premio !== p.id;
     const enough = have >= p.costo;
-    const ready = !group && enough && reqs.every((x) => x.ok) && !done;
+    const ready = !group && enough && reqs.every((x) => x.ok) && !done && !otherCandy;
     const pending = reqs.filter((x) => !x.ok).length + (enough ? 0 : 1);
     return h("article", { class: "card prize2" },
       h("div", { class: "art", style: { background: bg }, html: art }),
-      h("span", { class: `tagpill ${group ? "lime" : ""}` }, group ? "Premio de grupo" : p.max === 1 ? "Máximo 1 por estudiante" : "Premio individual"),
+      h("span", { class: `tagpill ${group ? "lime" : ""}` }, group ? "Premio de grupo" : isCandy ? "Elige 1 solo dulce · reinicia Pycoins" : p.max === 1 ? "Máximo 1 por estudiante" : "Premio individual"),
       h("h3", {}, p.premio),
-      h("p", { class: "cost" }, fmtN(p.costo), " ", h("small", {}, group ? "puntos de promedio" : "puntos")),
+      h("p", { class: "cost" }, fmtN(p.costo), " ", h("small", {}, group ? "XP de promedio" : "XP")),
       p.descripcion && h("p", { class: "meta" }, p.descripcion),
       h("div", {}, h("div", { class: "bar" }, h("i", { style: { width: Math.max(pct, 2) + "%" } })),
         h("p", { class: "meta" }, group
-          ? (enough ? "¡Meta lograda! Tu profe coordina la clase libre." : `Promedio de ${info.group?.nombre || "tu grupo"}: ${fmtN(have)} de ${fmtN(p.costo)}`)
-          : (enough ? "¡Ya tienes los puntos!" : `Tienes ${fmtN(have)} · te faltan ${fmtN(p.costo - have)}. ¡Vas por buen camino!`))),
+          ? (enough ? "¡Meta lograda! Tu profe coordina la clase libre." : `Promedio de ${info.group?.nombre || "tu grupo"}: ${fmtN(have)} de ${fmtN(p.costo)} XP`)
+          : (enough ? "¡Ya tienes la experiencia (XP)!" : `Tienes ${fmtN(have)} XP · te faltan ${fmtN(p.costo - have)} XP.`))),
       reqs.length ? h("ul", { class: "reqs" }, reqs.map((x) => h("li", { class: x.ok ? "ok" : "" }, h("span", { class: "ck" }, x.ok ? "✓" : "🔒"), REQ_LABEL[x.k] || x.k))) : null,
       group ? h("p", { class: "meta" }, `${info.group?.estudiantes || 0} estudiantes · ${info.group?.activos || 0} activos esta semana. Se avanza ayudándose.`)
         : done ? h("button", { class: "btn", disabled: true }, mine[0].estado === "entregado" ? "Entregado ✓" : "Reclamado · en revisión")
-          : h("button", { class: ready ? "btn primary" : "btn", disabled: !ready, onclick: () => redeem(p) }, ready ? "Reclamar" : pending > 1 || !enough ? "Aún no alcanza" : "Faltan requisitos"));
+          : otherCandy ? h("button", { class: "btn", disabled: true }, "Ya elegiste otro dulce")
+            : h("button", { class: ready ? "btn primary" : "btn", disabled: !ready, onclick: () => redeem(p) }, ready ? (isCandy ? "Elegir este dulce" : "Reclamar") : pending > 1 || !enough ? "Aún no alcanza" : "Faltan requisitos"));
   };
+
+  const tabLink = (id, label) => h("a", { href: `#/premios${id === "curso" ? "" : "/" + id}`, class: tab === id ? "active" : "" }, label);
+  const tabs = h("div", { class: "tabs" },
+    tabLink("curso", "🎁 Premios del curso"),
+    tabLink("billetera", `🪙 Mi billetera (${fmtN(pycoinsBalance())})`),
+    tabLink("avatares", "🛍️ Tienda de avatares"),
+    tabLink("insignias", "🏅 Insignias y rangos"));
+
+  let content;
+  if (tab === "billetera") {
+    content = walletSection(wInfo, () => viewPrizes("billetera"));
+  } else if (tab === "avatares") {
+    content = avatarShopSection(() => viewPrizes("avatares"));
+  } else if (tab === "insignias") {
+    content = h("div", {},
+      h("section", { class: "card" },
+        h("h2", {}, "Mis insignias"),
+        h("div", { class: "badge-grid" }, Object.entries(BADGES).map(([id, b]) => h("div", { class: `badge ${st.badges.includes(id) ? "earned" : ""}` },
+          h("div", { class: "b-emoji" }, st.badges.includes(id) ? b.emoji : "❔"),
+          h("strong", {}, b.name), h("small", { class: "muted" }, b.desc))))),
+      h("section", { class: "card" },
+        h("h2", {}, "Rangos"),
+        h("ol", { class: "ranks" }, PRACTICE_RANKS.map((x) => h("li", { class: x.level === (st.ai?.level || 1) ? "current" : "" }, `${x.name} · nivel ${x.level} de práctica · ${CFG.AI_XP[x.level - 1]} XP por ejercicio`)))));
+  } else {
+    content = h("section", {},
+      h("div", { class: "prize-grid2" }, (info.prizes || prizes).map(card)),
+      h("p", { class: "muted", style: { marginTop: "14px", fontSize: "0.88rem" } }, "Tu experiencia (XP) no se gasta: se acumula para tus metas del curso. Entre Jet, Jumbo y Bolitas solo eliges 1 dulce y al reclamarlo tu billetera de Pycoins se reinicia a 0."));
+  }
 
   mount(
     h("section", {},
-      h("p", { class: "eyebrow" }, "Mis premios"),
-      h("h1", { style: { margin: "8px 0 18px" } }, "Metas lejanas, pero alcanzables"),
-      h("div", { class: "prize-grid2" }, (info.prizes || prizes).map(card)),
-      h("p", { class: "muted", style: { marginTop: "14px", fontSize: "0.88rem" } }, "Los puntos no se gastan: se acumulan. Cuando cumples la meta y los requisitos, reclamas y tu profe lo revisa y te lo entrega.")),
-    h("section", { class: "card" },
-      h("h2", {}, "Mis insignias"),
-      h("div", { class: "badge-grid" }, Object.entries(BADGES).map(([id, b]) => h("div", { class: `badge ${st.badges.includes(id) ? "earned" : ""}` },
-        h("div", { class: "b-emoji" }, st.badges.includes(id) ? b.emoji : "❔"),
-        h("strong", {}, b.name), h("small", { class: "muted" }, b.desc))))),
-    h("section", { class: "card" },
-      h("h2", {}, "Rangos"),
-      h("ol", { class: "ranks" }, PRACTICE_RANKS.map((x) => h("li", { class: x.level === (st.ai?.level || 1) ? "current" : "" }, `${x.name} · nivel ${x.level} de práctica · ${CFG.AI_XP[x.level - 1]} puntos por ejercicio`)))));
+      h("p", { class: "eyebrow" }, "Premios, billetera y tienda"),
+      h("h1", { style: { margin: "6px 0 14px" } }, tab === "billetera" ? "Tu billetera digital de Pycoins" : tab === "avatares" ? "Personaliza a Honti con tus Pycoins" : tab === "insignias" ? "Tus logros del curso" : "Metas del curso"),
+      tabs),
+    content);
 }
 
 function redeem(p) {
+  const isCandy = CANDY_IDS.includes(p.id);
   modal({
-    title: "¿Reclamar este premio?",
-    body: h("p", {}, `${p.premio}. Tu profe recibirá la solicitud, la revisará y te lo entregará.`),
+    title: isCandy ? `¿Elegir ${p.premio}?` : "¿Reclamar este premio?",
+    body: h("p", {}, isCandy
+      ? `Solo puedes elegir 1 dulce entre Jet, Jumbo o Bolitas de Jet. Al confirmar, tu billetera de Pycoins se reinicia a 0 (tu experiencia XP sigue igual) y tu profe recibirá la solicitud.`
+      : `${p.premio}. Tu profe recibirá la solicitud, la revisará y te lo entregará.`),
     actions: [
       { label: "Cancelar", kind: "ghost" },
-      { label: "Sí, reclamar", kind: "primary", onclick: async () => {
+      { label: isCandy ? "Sí, elegir este dulce" : "Sí, reclamar", kind: "primary", onclick: async () => {
         try {
-          await api.call("redeem", { prize: { id: p.id }, resumen: `misiones completadas: ${routeMissions().filter(missionDone).length}/8 · puntos: ${S.state.xp}` });
-          toast("¡Solicitud enviada! Tu profe la revisará.", "win");
-          viewPrizes();
+          await flush();
+          const res = await api.call("redeem", { prize: { id: p.id }, resumen: `misiones completadas: ${routeMissions().filter(missionDone).length}/8 · XP: ${S.state.xp}` });
+          if (res?.walletNet != null) syncWalletNet(res.walletNet);
+          toast(isCandy ? "¡Dulce elegido! Tu profe lo revisará y tus Pycoins se reiniciaron a 0." : "¡Solicitud enviada! Tu profe la revisará.", "win", 4500);
+          viewPrizes("curso");
         } catch (e) { toast("No se pudo reclamar: " + e.message, "error"); }
       } },
     ],

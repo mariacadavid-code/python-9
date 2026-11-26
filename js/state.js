@@ -22,9 +22,42 @@ export const BADGES = {
   "sin-pistas": { emoji: "🧠", name: "Sin pistas", desc: "10 ejercicios sin usar pistas" },
   "examen-perfecto": { emoji: "💯", name: "Examen perfecto", desc: "Sacaste todo bien en un examen" },
   "mision-1": { emoji: "🏅", name: "Misión 1", desc: "Completaste Primeros pasos" },
+  "mision-2": { emoji: "🏅", name: "Misión 2", desc: "Completaste Números y operaciones" },
+  "mision-3": { emoji: "🏅", name: "Misión 3", desc: "Completaste Texto" },
+  "mision-4": { emoji: "🏅", name: "Misión 4", desc: "Completaste Hablar con el usuario" },
+  "mision-5": { emoji: "🏅", name: "Misión 5", desc: "Completaste Decisiones" },
+  "mision-6": { emoji: "🏅", name: "Misión 6", desc: "Completaste Listas" },
+  "mision-7": { emoji: "🏅", name: "Misión 7", desc: "Completaste Repetir" },
+  "mision-8": { emoji: "🏅", name: "Misión 8", desc: "Completaste Funciones" },
   "ia-ubicacion": { emoji: "🧭", name: "Ubicación IA", desc: "Hiciste tu prueba de ubicación" },
   "ia-nivel3": { emoji: "🤖", name: "Entrenamiento IA", desc: "Llegaste al nivel 3 en la práctica con IA" },
+  "lab-curioso": { emoji: "🧪", name: "Curioso del Lab", desc: "Ejecutaste tu primer programa en el Laboratorio libre" },
+  "sin-miedo": { emoji: "🔁", name: "Sin miedo al error", desc: "Superaste 5 errores en Repasa tus errores" },
+  "lab-racha3": { emoji: "🗓️", name: "Constante", desc: "Practicaste en el Laboratorio 3 días distintos" },
 };
+
+export function pycoinsBalance(st = S.state) {
+  return Math.max(0, (Number(st?.coins) || 0) + (Number(S.walletNet) || 0));
+}
+
+export function syncWalletNet(net) {
+  if (typeof net === "number" && !Number.isNaN(net)) {
+    S.walletNet = net;
+    document.dispatchEvent(new CustomEvent("state-changed"));
+  }
+}
+
+// Cuántos exámenes conservan la revisión completa. De los anteriores solo quedan las preguntas falladas.
+const FULL_REVIEWS = 3;
+export function compactExams(st = S.state) {
+  const list = Object.values(st?.exams || {}).sort((a, b) => (b.at || 0) - (a.at || 0));
+  list.forEach((x, i) => {
+    if ((x.attempts || 1) >= 2) delete x.prevIds;
+    if (i < FULL_REVIEWS || !x.lastReview) return;
+    x.missed = x.lastReview.filter((r) => !r.ok && r.exId).map((r) => r.exId);
+    delete x.lastReview;
+  });
+}
 
 export function defaultState() {
   return {
@@ -33,7 +66,7 @@ export function defaultState() {
   };
 }
 
-export const S = { state: defaultState(), user: null };
+export const S = { state: defaultState(), user: null, walletNet: 0 };
 
 // Rangos de práctica con IA. Nombres inspirados en la fluidez del agua de un Hontanar; sirven para todas y todos.
 export const PRACTICE_RANKS = [
@@ -65,6 +98,7 @@ export async function flush() {
   const logs = pendingLog;
   pendingLog = [];
   if (S.noSync) return; // los docentes no guardan progreso
+  compactExams();
   try {
     await call("save", { state: S.state, logs });
   } catch (e) {

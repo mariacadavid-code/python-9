@@ -1,14 +1,14 @@
 // Motor de ejercicios: 5 modalidades (predecir, completar, ordenar, cazar bug, compilador).
 // Cada ejercicio es una plantilla `gen(r)` que crea una variante distinta según la semilla.
-import { h, rng, normOut, friendlyError, highlight, codeBlock } from "./util.js";
+import { h, rng, compareOut, friendlyError, highlight, codeBlock } from "./util.js";
 import { runPython } from "./py.js";
 
 export const TYPE_INFO = {
-  predict: { name: "Predice la salida", icon: "🔮", ask: "¿Qué imprime este programa? Escribe la salida exacta, línea por línea." },
+  predict: { name: "Predice la salida", icon: "🔮", ask: "¿Qué imprime este programa? Escribe la salida tal cual (fíjate en mayúsculas, espacios y saltos de línea)." },
   fill: { name: "Completa el hueco", icon: "🧩", ask: "Escribe lo que falta en el espacio para que el programa imprima la salida esperada." },
   parsons: { name: "Ordena las líneas", icon: "🧱", ask: "Ordena las líneas (arrastra o usa las flechas) para que el programa imprima la salida esperada." },
   bug: { name: "Caza el bug", icon: "🐛", ask: "Este programa tiene un error. Arréglalo en el editor para que imprima la salida esperada." },
-  code: { name: "Compilador", icon: "💻", ask: "Escribe tu programa desde cero. Lo revisamos con pruebas automáticas." },
+  code: { name: "Compilador", icon: "💻", ask: "Escribe tu programa desde cero. El simulador revisa la salida letra por letra." },
 };
 
 // Crea la variante y calcula la salida correcta ejecutando Python de verdad.
@@ -46,26 +46,47 @@ function expectedBox(text) {
   return h("div", { class: "expected" }, h("div", { class: "label" }, "🎯 Salida esperada"), h("pre", { class: "console nosel" }, text || "(nada)"));
 }
 
+function stdinDisplay(lines) {
+  if (!lines || !lines.length) return null;
+  return h("div", { class: "stdin-preview" },
+    h("div", { class: "label" }, "⌨️ Lo que escribe el usuario (datos de entrada)"),
+    h("pre", { class: "console nosel" }, lines.join("\n")));
+}
+
+function diffHint(cmp, fallback) {
+  if (cmp.reason === "accent") return "¡Casi! Solo te faltó o sobró una tilde.";
+  if (cmp.reason === "case") return "¡Casi! Revisa las mayúsculas y minúsculas (en Python «Sofía» y «sofía» son distintas).";
+  if (cmp.reason === "spaces") return "¡Casi! Revisa los espacios entre palabras.";
+  if (cmp.reason === "lines") return `¡Casi! Tu salida tiene ${cmp.gotLines} línea${cmp.gotLines === 1 ? "" : "s"} y se esperaba${cmp.expLines === 1 ? "" : "n"} ${cmp.expLines}.`;
+  return fallback;
+}
+
+const ACCENT_NOTE = "Te la valgo, aunque ojo con las tildes en español (por ejemplo, Sofía).";
+
 function requiresOk(data, code) {
   for (const r of data.requires || []) if (!r.re.test(code)) return r.msg;
   return null;
 }
 
-// Devuelve { el, check(): Promise<{ok, msg, out}> }.
+// Devuelve { el, check(): Promise<{ok, msg, out, note}> }.
 export function render(inst, { exam = false } = {}) {
   const { ex, data } = inst;
   const wrap = h("div", { class: `exercise type-${ex.type}` });
+  // El append del navegador escribiría "null" cuando una parte no aplica: se filtran las vacías.
+  const add = (...nodes) => wrap.append(...nodes.filter(Boolean));
   if (data.prompt) wrap.append(h("p", { class: "prompt", html: data.prompt }));
+  const allowAccents = !data.strictAccents;
   let check;
 
   if (ex.type === "predict") {
-    const ta = h("textarea", { class: "answer", rows: Math.max(2, inst.expected.split("\n").length + 1), placeholder: "Escribe aquí la salida…", spellcheck: "false", autocomplete: "off" });
-    wrap.append(codeBlock(data.code), h("label", { class: "label" }, "✍️ Tu respuesta"), ta);
+    const ta = h("textarea", { class: "answer", rows: Math.max(2, inst.expected.split("\n").length + 1), placeholder: "Escribe aquí la salida exacta…", spellcheck: "false", autocomplete: "off" });
+    add(codeBlock(data.code), stdinDisplay(data.stdin), h("label", { class: "label" }, "✍️ Tu respuesta"), ta);
+    if (!exam) wrap.append(h("p", { class: "sim-note" }, "Simulación exacta: revisa mayúsculas, espacios y líneas tal cual. Si te falta una tilde en el teclado, te la valemos con aviso."));
     check = async () => {
       if (!ta.value.trim()) return { ok: false, msg: "Escribe tu respuesta primero 🙂" };
-      return normOut(ta.value) === normOut(inst.expected)
-        ? { ok: true }
-        : { ok: false, msg: "No es esa la salida. Recorre el programa línea por línea, como si fueras Python 🤔" };
+      const cmp = compareOut(ta.value, inst.expected, { allowAccents });
+      if (cmp.ok) return cmp.note === "accent" ? { ok: true, note: ACCENT_NOTE } : { ok: true };
+      return { ok: false, msg: diffHint(cmp, "No es esa la salida. Recorre el programa línea por línea, como si fueras Python 🤔") };
     };
     wrap.getAnswer = () => ta.value;
   }
@@ -75,14 +96,18 @@ export function render(inst, { exam = false } = {}) {
     const input = h("input", { class: "blank", size: Math.max(3, data.answer.length + 2), spellcheck: "false", autocomplete: "off", "aria-label": "hueco" });
     const pre = h("pre", { class: "code" });
     pre.append(h("span", { class: "nosel", html: highlight(before) }), input, h("span", { class: "nosel", html: highlight(after) }));
-    wrap.append(pre, expectedBox(inst.expected));
+    add(pre, stdinDisplay(data.stdin), expectedBox(inst.expected));
     check = async () => {
       const v = input.value.trim();
       if (!v) return { ok: false, msg: "Escribe algo en el hueco 🙂" };
       if ((data.accept || [data.answer]).includes(v)) return { ok: true };
       const r = await runPython(data.code.replace("___", v), data.stdin || []);
-      if (!r.err && normOut(r.out) === normOut(inst.expected)) return { ok: true };
-      return { ok: false, msg: r.err ? "Con eso el programa da error:" : "Con eso el programa imprime otra cosa:", out: r.err ? friendlyError(r.err) : r.out };
+      if (!r.err) {
+        const cmp = compareOut(r.out, inst.expected, { allowAccents });
+        if (cmp.ok) return cmp.note === "accent" ? { ok: true, note: ACCENT_NOTE } : { ok: true };
+        return { ok: false, msg: diffHint(cmp, "Con eso el programa imprime otra cosa:"), out: r.out };
+      }
+      return { ok: false, msg: "Con eso el programa da error:", out: friendlyError(r.err) };
     };
     wrap.getAnswer = () => input.value;
   }
@@ -118,12 +143,16 @@ export function render(inst, { exam = false } = {}) {
       renderList();
     };
     renderList();
-    wrap.append(expectedBox(inst.expected), list);
+    add(stdinDisplay(data.stdin), expectedBox(inst.expected), list);
     check = async () => {
       const code = order.map((i) => data.lines[i]).join("\n");
       const r = await runPython(code, data.stdin || []);
-      if (!r.err && normOut(r.out) === normOut(inst.expected)) return { ok: true };
-      return { ok: false, msg: r.err ? "En ese orden el programa da error:" : "En ese orden imprime:", out: r.err ? friendlyError(r.err) : r.out };
+      if (!r.err) {
+        const cmp = compareOut(r.out, inst.expected, { allowAccents });
+        if (cmp.ok) return { ok: true };
+        return { ok: false, msg: "En ese orden imprime:", out: r.out };
+      }
+      return { ok: false, msg: "En ese orden el programa da error:", out: friendlyError(r.err) };
     };
     wrap.getAnswer = () => order.map((i) => data.lines[i]).join("\n");
   }
@@ -131,11 +160,13 @@ export function render(inst, { exam = false } = {}) {
   if (ex.type === "bug" || ex.type === "code") {
     const ed = editor(ex.type === "bug" ? data.code : data.starter || "");
     const consoleEl = h("pre", { class: "console", hidden: true });
-    const stdinBox = data.usesInput ? h("textarea", { class: "stdin", rows: 2, placeholder: "Datos de prueba para input(), uno por línea" }) : null;
+    const sampleStdin = data.stdin || inst.tests?.[0]?.stdin || [];
+    const stdinBox = data.usesInput ? h("textarea", { class: "stdin", rows: Math.max(2, sampleStdin.length), placeholder: "Datos de prueba para input(), uno por línea" }) : null;
+    if (stdinBox && sampleStdin.length) stdinBox.value = sampleStdin.join("\n");
     const runBtn = h("button", { class: "btn ghost", onclick: async () => {
       runBtn.disabled = true;
       runBtn.textContent = "⏳ Ejecutando…";
-      const r = await runPython((ex.type === "code" ? inst.tests[0].pre : "") + ed.value, stdinBox ?stdinBox.value.split("\n").filter((x) => x !== "") : (data.stdin || []));
+      const r = await runPython((ex.type === "code" ? inst.tests[0].pre : "") + ed.value, stdinBox ? stdinBox.value.split("\n").filter((x) => x !== "") : (data.stdin || []));
       consoleEl.hidden = false;
       consoleEl.textContent = (r.out || "") + (r.err ? (r.out ? "\n" : "") + friendlyError(r.err) : "");
       consoleEl.classList.toggle("has-error", !!r.err);
@@ -143,10 +174,16 @@ export function render(inst, { exam = false } = {}) {
       runBtn.textContent = "▶ Ejecutar";
     } }, "▶ Ejecutar");
 
-    if (ex.type === "bug") wrap.append(expectedBox(inst.expected));
+    if (ex.type === "bug") {
+      add(stdinDisplay(data.stdin), expectedBox(inst.expected));
+    }
     if (ex.type === "code" && inst.tests.length === 1 && !data.usesInput) wrap.append(expectedBox(inst.tests[0].expected));
     wrap.append(ed.el);
-    if (!exam) wrap.append(h("div", { class: "row" }, runBtn, stdinBox));
+    if (!exam) {
+      if (stdinBox) wrap.append(h("label", { class: "label" }, "⌨️ Datos de prueba para probar con ▶ Ejecutar (uno por línea)"), stdinBox);
+      wrap.append(h("div", { class: "row" }, runBtn));
+      wrap.append(h("p", { class: "sim-note" }, "Simulación exacta: revisa mayúsculas, espacios y líneas tal cual. Si te falta una tilde en el teclado, te la valemos con aviso."));
+    }
     wrap.append(consoleEl);
 
     check = async () => {
@@ -154,18 +191,23 @@ export function render(inst, { exam = false } = {}) {
       if (!code.trim()) return { ok: false, msg: "El editor está vacío 🙂" };
       const missing = requiresOk(data, code);
       const tests = ex.type === "bug" ? [{ stdin: data.stdin || [], expected: inst.expected }] : inst.tests;
+      let accentWarn = false;
       for (const [i, t] of tests.entries()) {
         const pre = t.pre || "";
         const r = await runPython(pre + code, t.stdin);
         if (r.err?.line) r.err.line -= pre.split("\n").length - 1;
         if (r.err) return { ok: false, msg: "Tu programa da error:", out: friendlyError(r.err) };
-        if (normOut(r.out) !== normOut(t.expected)) {
+        const cmp = compareOut(r.out, t.expected, { allowAccents });
+        if (!cmp.ok) {
           const extra = tests.length > 1 ? ` (prueba ${i + 1} de ${tests.length}${t.pre ? ", con otros valores en las variables" : ""}${t.stdin.length ? `, con datos: ${t.stdin.join(", ")}` : ""})` : "";
-          return { ok: false, msg: `La salida no coincide${extra}. Tu programa imprimió:`, out: r.out || "(nada)" };
+          const base = diffHint(cmp, `La salida no coincide${extra}. Tu programa imprimió:`);
+          const msg = base.endsWith(":") ? base : `${base}${extra} Tu programa imprimió:`;
+          return { ok: false, msg, out: r.out || "(nada)" };
         }
+        if (cmp.note === "accent") accentWarn = true;
       }
       if (missing) return { ok: false, msg: `La salida está bien, pero falta algo: ${missing}` };
-      return { ok: true };
+      return accentWarn ? { ok: true, note: ACCENT_NOTE } : { ok: true };
     };
     wrap.getAnswer = () => ed.value;
   }

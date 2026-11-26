@@ -57,10 +57,55 @@ function saveDb(d) {
 }
 
 const DEFAULT_PRIZES = [
-  { id: "chocolatina", premio: "Chocolatina Jet pequeña", costo: 2500, tipo: "individual", max: 1, requisitos: [], descripcion: "Una chocolatina Jet pequeña." },
+  { id: "chocolatina", premio: "Chocolatina Jet pequeña", costo: 2500, tipo: "individual", max: 1, requisitos: [], descripcion: "Elige 1 solo dulce entre Jet, Jumbo o Bolitas. Al reclamarlo tus Pycoins se reinician a 0." },
+  { id: "jumbo", premio: "Chocolatina Jumbo pequeña", costo: 2500, tipo: "individual", max: 1, requisitos: [], descripcion: "Elige 1 solo dulce entre Jet, Jumbo o Bolitas. Al reclamarlo tus Pycoins se reinician a 0." },
+  { id: "bolitas-jet", premio: "Bolitas de Jet", costo: 2500, tipo: "individual", max: 1, requisitos: [], descripcion: "Elige 1 solo dulce entre Jet, Jumbo o Bolitas. Al reclamarlo tus Pycoins se reinician a 0." },
   { id: "competente", premio: "Vale por un \"competente\"", costo: 4000, tipo: "individual", max: 1, requisitos: ["misiones8", "proyecto", "sin_bloqueos"], descripcion: "Convierte un bajo progreso o una nota no competente en competente. Solo se puede reclamar una vez." },
-  { id: "clase-libre", premio: "Clase libre", costo: 6000, tipo: "grupal", max: 1, requisitos: [], descripcion: "Se gana cuando el promedio de todo el grupo llega a la meta." },
+  { id: "clase-libre", premio: "Clase libre", costo: 6000, tipo: "grupal", max: 1, requisitos: [], descripcion: "Se gana cuando el promedio de experiencia (XP) de todo el grupo llega a la meta." },
 ];
+
+const CANDY_IDS = ["chocolatina", "jumbo", "bolitas-jet"];
+const WALLET_DAILY_SEND_LIMIT = 100;
+const todayIso = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Bogota" });
+
+function demoWalletSummary(d, email) {
+  const earned = Math.max(0, Number(d.students[email]?.state?.coins) || 0);
+  const t = todayIso();
+  let received = 0, sent = 0, spent = 0, dailySent = 0;
+  const history = [];
+  for (const r of d.wallet || []) {
+    const monto = Math.max(0, Number(r.monto) || 0);
+    if (!monto) continue;
+    if (r.para_email === email) {
+      received += monto;
+      history.push({ fecha: r.fecha, dir: "in", tipo: r.tipo, monto, otro: r.de_nombre || r.de_email, nota: r.nota || "" });
+    } else if (r.de_email === email) {
+      if (r.tipo === "transferencia") {
+        sent += monto;
+        if (String(r.fecha || "").slice(0, 10) === t) dailySent += monto;
+      } else {
+        spent += monto;
+      }
+      history.push({ fecha: r.fecha, dir: "out", tipo: r.tipo, monto, otro: r.para_nombre || r.para_email, nota: r.nota || "" });
+    }
+  }
+  const balance = Math.max(0, earned + received - sent - spent);
+  return {
+    balance, earned, net: balance - earned, received, sent, spent,
+    dailySent, dailyLimit: WALLET_DAILY_SEND_LIMIT,
+    history: history.slice(-30).reverse(),
+  };
+}
+
+// Compañeros a los que se puede enviar Pycoins: los del mismo grupo, identificados sin mostrar el correo.
+const demoPeerId = (email) => "p" + [...email].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36);
+function demoGroupMates(d, email) {
+  const g = d.students[email]?.group;
+  return g ? Object.entries(d.students).filter(([e, s]) => e !== email && !CFG.TEACHERS.includes(e) && s.group === g) : [];
+}
+const demoPeers = (d, email) => demoGroupMates(d, email)
+  .map(([e, s]) => ({ id: demoPeerId(e), nombre: s.name || "Compañero", grupo: s.group }))
+  .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), "es"));
 
 const DEMO_AI = {
   1: [{ titulo: "Mi mascota", enunciado: "Crea la variable `mascota` con el texto \"loro\" e imprime: Mi mascota es un loro", codigo_inicial: "# Escribe aquí tu programa", solucion: "mascota = \"loro\"\nprint(\"Mi mascota es un\", mascota)", pista: "Usa print con una coma entre el texto y la variable.", pruebas: [{ antes: "", entradas: [] }] }],
@@ -76,7 +121,14 @@ function demo(action, p) {
   d.exams ??= {};
   d.events ??= [];
   d.redeems ??= [];
+  d.wallet ??= [];
   d.groups ??= ["9A"];
+  // Dos compañeros de ejemplo en modo demo para probar transferencias de Pycoins en localhost.
+  if (!d.seededPeers) {
+    d.seededPeers = true;
+    d.students["sofia.demo@serschool.edu.co"] ??= { name: "Sofía Morales (demo)", group: "9A", state: { xp: 120, coins: 35, solvedCount: 6, badges: [] }, last: new Date().toISOString() };
+    d.students["mateo.demo@serschool.edu.co"] ??= { name: "Mateo Ruiz (demo)", group: "9A", state: { xp: 90, coins: 20, solvedCount: 4, badges: [] }, last: new Date().toISOString() };
+  }
   const me = demoUser;
   const isT = CFG.TEACHERS.includes(me.email);
   const examKey = (id) => `${me.email}::${id}`;
@@ -95,7 +147,8 @@ function demo(action, p) {
           ex.motivo = "Cerró o recargó la página durante el examen";
         }
       }
-      out = { state: s.state, exams: myExams(d, me.email), prizes: DEFAULT_PRIZES, isTeacher: false, groups: d.groups, group: s.group || "" };
+      const w = demoWalletSummary(d, me.email);
+      out = { state: s.state, exams: myExams(d, me.email), prizes: DEFAULT_PRIZES, isTeacher: false, groups: d.groups, group: s.group || "", walletBalance: w.balance, walletNet: w.net };
       break;
     }
     case "setGroup": {
@@ -121,17 +174,19 @@ function demo(action, p) {
     case "examStart": {
       const ex = (d.exams[examKey(p.examId)] ??= { intento: 0 });
       if (ex.estado === "bloqueado") throw new Error("bloqueado");
-      if (ex.estado === "terminado") throw new Error("Este examen ya fue entregado");
+      ex.entregas ??= ex.estado === "terminado" ? 1 : 0;
+      if (ex.entregas >= 2) throw new Error("Ya usaste tus 2 intentos en este examen");
       ex.estado = "en_curso";
       ex.intento = (ex.intento || 0) + 1;
       ex.inicio = new Date().toISOString();
-      out = { intento: ex.intento };
+      out = { intento: ex.intento, numero: ex.entregas + 1 };
       break;
     }
     case "examSubmit": {
       const ex = d.exams[examKey(p.examId)];
       if (!ex || ex.estado !== "en_curso") throw new Error("El examen no está en curso (¿fue bloqueado?)");
-      Object.assign(ex, { estado: "terminado", nota: `${p.score}/${p.total}`, fin: new Date().toISOString() });
+      const best = p.bestScore != null ? p.bestScore : p.score;
+      Object.assign(ex, { estado: "terminado", nota: `${best}/${p.total}`, fin: new Date().toISOString(), entregas: (ex.entregas || 0) + 1 });
       break;
     }
     case "examStatus":
@@ -141,9 +196,51 @@ function demo(action, p) {
       const pr = DEFAULT_PRIZES.find((x) => x.id === p.prize.id);
       if (!pr) throw new Error("Ese premio ya no existe.");
       if (pr.tipo === "grupal") throw new Error("Este premio es del grupo: tu profe lo coordina cuando el grupo llegue a la meta.");
-      if ((d.students[me.email]?.state?.xp || 0) < pr.costo) throw new Error("Todavía no tienes los puntos necesarios.");
+      if ((d.students[me.email]?.state?.xp || 0) < pr.costo) throw new Error("Todavía no tienes la experiencia (XP) necesaria.");
+      const isCandy = CANDY_IDS.includes(pr.id);
+      if (isCandy && d.redeems.some((c) => c.email === me.email && CANDY_IDS.includes(c.premio_id))) {
+        throw new Error("Ya elegiste tu dulce. Solo se puede elegir 1 entre Jet, Jumbo o Bolitas de Jet.");
+      }
       if (d.redeems.some((c) => c.email === me.email && c.premio_id === pr.id)) throw new Error("Ya reclamaste este premio. Solo se puede una vez.");
       d.redeems.unshift({ fecha: new Date().toISOString(), email: me.email, nombre: me.name, premio: pr.premio, costo: pr.costo, estado: "pendiente", detalle: p.resumen || "", premio_id: pr.id });
+      let wAfter = demoWalletSummary(d, me.email);
+      if (isCandy && wAfter.balance > 0) {
+        d.wallet.push({ fecha: new Date().toISOString(), de_email: me.email, de_nombre: me.name, para_email: "PREMIOS", para_nombre: "Canje de dulce", tipo: "canje_dulce", monto: wAfter.balance, nota: "Reinicio de Pycoins al elegir " + pr.premio });
+        wAfter = demoWalletSummary(d, me.email);
+      }
+      out = { walletBalance: wAfter.balance, walletNet: wAfter.net };
+      break;
+    }
+    case "walletInfo": {
+      out = { ...demoWalletSummary(d, me.email), peers: demoPeers(d, me.email) };
+      break;
+    }
+    case "walletTransfer": {
+      if (isT) throw new Error("Solo para estudiantes.");
+      const toEmail = demoGroupMates(d, me.email).find(([email]) => demoPeerId(email) === p.to)?.[0] || "";
+      const amount = Math.floor(Number(p.amount) || 0);
+      const nota = String(p.nota || "").trim().slice(0, 60);
+      if (!toEmail) throw new Error("Elige un compañero de tu grupo.");
+      if (amount < 1) throw new Error("El monto debe ser al menos 1 Pycoin.");
+      const toSt = d.students[toEmail];
+      if (!toSt || CFG.TEACHERS.includes(toEmail)) throw new Error("No encontramos a ese compañero.");
+      const w = demoWalletSummary(d, me.email);
+      if (amount > w.balance) throw new Error("No tienes suficientes Pycoins en tu billetera.");
+      if (w.dailySent + amount > WALLET_DAILY_SEND_LIMIT) throw new Error(`Máximo puedes enviar ${WALLET_DAILY_SEND_LIMIT} Pycoins al día (hoy ya enviaste ${w.dailySent}).`);
+      d.wallet.push({ fecha: new Date().toISOString(), de_email: me.email, de_nombre: me.name, para_email: toEmail, para_nombre: toSt.name || toEmail, tipo: "transferencia", monto: amount, nota: nota || "Envío entre compañeros" });
+      out = { ...demoWalletSummary(d, me.email), peers: demoPeers(d, me.email) };
+      break;
+    }
+    case "walletSpend": {
+      if (isT) { out = { balance: 9999, net: 0 }; break; }
+      const amount = Math.floor(Number(p.amount) || 0);
+      const item = String(p.item || "Avatar").trim().slice(0, 60);
+      if (amount < 1) throw new Error("Monto inválido.");
+      const w = demoWalletSummary(d, me.email);
+      if (amount > w.balance) throw new Error(`Te faltan ${amount - w.balance} Pycoins.`);
+      d.wallet.push({ fecha: new Date().toISOString(), de_email: me.email, de_nombre: me.name, para_email: "TIENDA", para_nombre: "Tienda de avatares", tipo: "compra_avatar", monto: amount, nota: item });
+      const after = demoWalletSummary(d, me.email);
+      out = { balance: after.balance, net: after.net };
       break;
     }
     case "aiPractice": {
@@ -162,11 +259,14 @@ function demo(action, p) {
       const g = d.students[me.email]?.group;
       const mates = Object.entries(d.students).filter(([e, x]) => !CFG.TEACHERS.includes(e) && g && x.group === g);
       const avg = mates.length ? Math.round(mates.reduce((a, [, x]) => a + (x.state?.xp || 0), 0) / mates.length) : 0;
+      const w = demoWalletSummary(d, me.email);
       out = {
         prizes: DEFAULT_PRIZES,
         group: g ? { nombre: g, promedio: avg, estudiantes: mates.length, activos: mates.length } : null,
         incidentes: d.events.filter((e) => e.email === me.email && e.modo === "examen" && e.grave).length,
         canjes: d.redeems.filter((c) => c.email === me.email).map((c) => ({ premio: c.premio_id, estado: c.estado })),
+        walletBalance: w.balance,
+        walletNet: w.net,
       };
       break;
     }
@@ -189,6 +289,7 @@ function demo(action, p) {
         exams: Object.entries(d.exams).map(([k, ex]) => ({ email: k.split("::")[0], nombre: d.students[k.split("::")[0]]?.name, examen: k.split("::")[1], ...ex })),
         events: d.events.slice(0, 250),
         redeems: d.redeems.map((r, i) => ({ fila: i, ...r })),
+        transfers: (d.wallet || []).filter((b) => b.tipo === "transferencia").slice(-80).reverse().map((b) => ({ fecha: b.fecha, de: b.de_nombre || b.de_email, para: b.para_nombre || b.para_email, monto: Number(b.monto) || 0, nota: b.nota || "" })),
         prizes: DEFAULT_PRIZES,
       };
       break;

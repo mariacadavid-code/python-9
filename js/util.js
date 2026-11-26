@@ -93,6 +93,29 @@ export function normOut(s) {
     .replace(/^\n+/, "");
 }
 
+export function stripAccents(s) {
+  return String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+// Compara la salida del estudiante con la esperada y explica si estuvo "casi" (tildes, mayúsculas, espacios o líneas).
+export function compareOut(got, expected, { allowAccents = true } = {}) {
+  const a = normOut(got);
+  const b = normOut(expected);
+  if (a === b) return { ok: true };
+  const aNoAcc = stripAccents(a);
+  const bNoAcc = stripAccents(b);
+  if (aNoAcc === bNoAcc) {
+    return allowAccents ? { ok: true, note: "accent" } : { ok: false, reason: "accent" };
+  }
+  if (aNoAcc.toLowerCase() === bNoAcc.toLowerCase()) return { ok: false, reason: "case" };
+  const collapse = (t) => stripAccents(t).toLowerCase().replace(/[ \t]+/g, " ").trim();
+  if (collapse(a) === collapse(b)) return { ok: false, reason: "spaces" };
+  const al = a ? a.split("\n").length : 0;
+  const bl = b ? b.split("\n").length : 0;
+  if (al !== bl) return { ok: false, reason: "lines", gotLines: al, expLines: bl };
+  return { ok: false, reason: "diff" };
+}
+
 const ERR_ES = {
   SyntaxError: "Error de escritura: Python no entiende cómo está escrita esa línea. Revisa comillas, paréntesis y dos puntos.",
   IndentationError: "Error de sangría: revisa los espacios al inicio de la línea.",

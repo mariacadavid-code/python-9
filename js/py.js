@@ -9,18 +9,33 @@ let chain = Promise.resolve();
 function boot() {
   worker = new Worker(new URL("./py-worker.js", import.meta.url));
   ready = new Promise((resolve, reject) => pending.set(0, { resolve, reject }));
+  const failAll = (msg) => {
+    const err = new Error(msg);
+    for (const [id, p] of pending.entries()) {
+      pending.delete(id);
+      if (id === 0) p.reject(err);
+      else p.resolve({ out: "", err: { type: "InternalError", msg, line: null } });
+    }
+    try { worker?.terminate(); } catch {}
+    worker = null;
+    ready = null;
+  };
+  worker.onerror = (e) => failAll(e.message || "No se pudo cargar Python.");
   worker.onmessage = (e) => {
     const { id, ...rest } = e.data;
     const p = pending.get(id);
     if (!p) return;
     pending.delete(id);
-    if (id === 0 && !rest.ok) p.reject(new Error(rest.error));
-    else p.resolve(rest);
+    if (id === 0 && !rest.ok) {
+      failAll(rest.error || "No se pudo cargar Python.");
+    } else {
+      p.resolve(rest);
+    }
   };
 }
 
 export function warmup() {
-  if (!worker) boot();
+  if (!worker || !ready) boot();
   return ready;
 }
 

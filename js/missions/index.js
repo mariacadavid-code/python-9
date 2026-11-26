@@ -3,9 +3,9 @@
 import m1 from "./m1.js";
 import m2 from "./m2.js";
 import m3 from "./m3.js";
+import m4 from "./m4.js";
 
 const UPCOMING = [
-  [4, "⌨️", "Hablar con el usuario", "input(), conversión y f-strings"],
   [5, "🔀", "Decisiones", "booleanos, comparar, if / elif / else"],
   [6, "📋", "Listas", "guardar muchos datos en orden"],
   [7, "🔁", "Repetir", "for, range, while y break"],
@@ -20,5 +20,6 @@ export const MISSIONS = [
   m1,
   m2,
   m3,
+  m4,
   ...UPCOMING.map(([id, emoji, title, subtitle]) => ({ id, emoji, title, subtitle, soon: true, dossier: [], levels: [] })),
 ];
